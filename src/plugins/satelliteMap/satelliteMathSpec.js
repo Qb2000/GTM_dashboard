@@ -23,17 +23,19 @@
 import {
   DEFAULT_TLE,
   generateGroundTrack,
+  getSatelliteTimestamp,
   normalizeConfiguration,
   parseTle,
-  propagateTle
+  propagateTle,
+  toEarthCartesian
 } from './satelliteMath.js';
 
 describe('Satellite map orbital utilities', () => {
   it('parses a two-line element set', () => {
     const tleRecord = parseTle(DEFAULT_TLE);
 
-    expect(tleRecord.name).toBe('ISS');
-    expect(tleRecord.eccentricity).toBeCloseTo(0.0004377, 7);
+    expect(tleRecord.name).toBe('GTM (FS8A)');
+    expect(tleRecord.eccentricity).toBeCloseTo(0.0007373, 7);
     expect(tleRecord.meanMotionRadPerSecond).toBeGreaterThan(0);
   });
 
@@ -45,8 +47,8 @@ describe('Satellite map orbital utilities', () => {
     expect(position.latitude).toBeLessThan(52);
     expect(position.longitude).toBeGreaterThanOrEqual(-180);
     expect(position.longitude).toBeLessThanOrEqual(180);
-    expect(position.altitudeKm).toBeGreaterThan(350);
-    expect(position.altitudeKm).toBeLessThan(500);
+    expect(position.altitudeKm).toBeGreaterThan(550);
+    expect(position.altitudeKm).toBeLessThan(570);
   });
 
   it('generates a sampled ground track around the center time', () => {
@@ -56,6 +58,14 @@ describe('Satellite map orbital utilities', () => {
     expect(track.length).toBe(7);
     expect(track[0].timestamp).toBe(tleRecord.epochMs - 30 * 60000);
     expect(track[track.length - 1].timestamp).toBe(tleRecord.epochMs + 30 * 60000);
+  });
+
+  it('maps altitude to radial distance in the Earth-fixed frame', () => {
+    const [x, y, z] = toEarthCartesian({ latitude: 0, longitude: 90, altitudeKm: 6378.137 });
+
+    expect(x).toBeCloseTo(0);
+    expect(y).toBeCloseTo(2);
+    expect(z).toBeCloseTo(0);
   });
 
   it('normalizes numeric configuration values', () => {
@@ -72,5 +82,16 @@ describe('Satellite map orbital utilities', () => {
     expect(configuration.sampleMinutes).toBe(0.25);
     expect(configuration.refreshSeconds).toBe(1);
     expect(configuration.showGrid).toBeFalse();
+  });
+
+  it('uses the UTC clock while the conductor is showing packet counts', () => {
+    const now = Date.UTC(2027, 0, 31, 1);
+    spyOn(Date, 'now').and.returnValue(now);
+    const time = {
+      getTimeSystem: () => ({ isUTCBased: false }),
+      timeOfInterest: () => 150
+    };
+
+    expect(getSatelliteTimestamp(time)).toBe(now);
   });
 });

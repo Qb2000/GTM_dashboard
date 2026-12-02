@@ -51,12 +51,13 @@ describe('The satellite map plugin', () => {
 
     satelliteMapDefinition.initialize(domainObject);
 
-    expect(domainObject.configuration.tle).toContain('1 25544U');
+    expect(domainObject.configuration.tle).toContain('GTM (FS8A)');
+    expect(domainObject.configuration.tle).toContain('1 99942U');
     expect(domainObject.configuration.trackPastMinutes).toBe(90);
     expect(domainObject.configuration.trackFutureMinutes).toBe(90);
   });
 
-  it('provides a satellite map view', () => {
+  it('provides the map, globe and split views with the map first', () => {
     const satelliteMapObject = {
       type: 'satelliteMap',
       identifier: {
@@ -65,8 +66,11 @@ describe('The satellite map plugin', () => {
       }
     };
     const applicableViews = openmct.objectViews.get(satelliteMapObject, [satelliteMapObject]);
-    const satelliteMapView = applicableViews.find((view) => view.key === 'satellite-map');
-
-    expect(satelliteMapView).toBeDefined();
+    expect(applicableViews.map((view) => view.key)).toEqual([
+      'satellite-map',
+      'satellite-globe',
+      'satellite-split'
+    ]);
+    expect(applicableViews[2].name).toBe('2D + 3D');
   });
 });

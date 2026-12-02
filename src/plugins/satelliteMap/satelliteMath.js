@@ -28,12 +28,14 @@ const MINUTES_TO_MILLISECONDS = 60000;
 const TWO_PI = Math.PI * 2;
 const MAX_TRACK_SAMPLES = 720;
 
-export const DEFAULT_TLE = `ISS
-1 25544U 98067A   24086.84722222  .00016717  00000+0  30650-3 0  9993
-2 25544  51.6416  12.4840 0004377  57.9135  47.6464 15.50052509445648`;
+// FS8A orbital elements from the GTM dashboard's Satellite Map backup.
+export const DEFAULT_TLE = `GTM (FS8A)
+1 99942U 23155B   27031.04166667  .00000000  00000+0  30691-3 0  9999
+2 99942  97.6364 105.8568 0007373 130.5140  14.4942 15.00934591   165`;
 
 export const DEFAULT_SATELLITE_MAP_CONFIGURATION = {
   tle: DEFAULT_TLE,
+  powerSource: 'auto',
   trackPastMinutes: 90,
   trackFutureMinutes: 90,
   sampleMinutes: 2,
@@ -45,12 +47,37 @@ export function normalizeConfiguration(configuration = {}) {
   return {
     ...DEFAULT_SATELLITE_MAP_CONFIGURATION,
     ...configuration,
+    powerSource: ['auto', 'mcc', 'model'].includes(configuration.powerSource)
+      ? configuration.powerSource
+      : 'auto',
     trackPastMinutes: clampNumber(configuration.trackPastMinutes, 0, 1440, 90),
     trackFutureMinutes: clampNumber(configuration.trackFutureMinutes, 0, 1440, 90),
     sampleMinutes: clampNumber(configuration.sampleMinutes, 0.25, 60, 2),
     refreshSeconds: clampNumber(configuration.refreshSeconds, 1, 3600, 5),
     showGrid: configuration.showGrid !== false
   };
+}
+
+export function getSatelliteTimestamp(time) {
+  if (time.getTimeSystem()?.isUTCBased === false) {
+    return Date.now();
+  }
+
+  const timeOfInterest = time.timeOfInterest();
+  if (Number.isFinite(timeOfInterest)) {
+    return timeOfInterest;
+  }
+
+  if (time.getMode() === 'fixed') {
+    const end = time.getBounds().end;
+    if (Number.isFinite(end)) {
+      return end;
+    }
+  }
+
+  const timestamp = time.getClock()?.currentValue();
+
+  return Number.isFinite(timestamp) ? timestamp : Date.now();
 }
 
 export function parseTle(tleText) {
@@ -149,18 +176,33 @@ export function propagateTle(tleRecord, timestamp) {
   };
 }
 
+// Express an Earth-fixed position in units of Earth radii.
+export function toEarthCartesian({ latitude, longitude, altitudeKm = 0 }) {
+  const latitudeRad = degreesToRadians(latitude);
+  const longitudeRad = degreesToRadians(longitude);
+  const radius = 1 + altitudeKm / EARTH_RADIUS_KM;
+  const horizontalRadius = radius * Math.cos(latitudeRad);
+
+  return [
+    horizontalRadius * Math.cos(longitudeRad),
+    horizontalRadius * Math.sin(longitudeRad),
+    radius * Math.sin(latitudeRad)
+  ];
+}
+
 export function generateGroundTrack(
   tleRecord,
   centerTimestamp,
   trackPastMinutes,
   trackFutureMinutes,
-  sampleMinutes
+  sampleMinutes,
+  maxSamples = MAX_TRACK_SAMPLES
 ) {
   const startTimestamp = centerTimestamp - trackPastMinutes * MINUTES_TO_MILLISECONDS;
   const endTimestamp = centerTimestamp + trackFutureMinutes * MINUTES_TO_MILLISECONDS;
   const requestedStepMs = sampleMinutes * MINUTES_TO_MILLISECONDS;
   const totalDurationMs = Math.max(0, endTimestamp - startTimestamp);
-  const stepMs = Math.max(requestedStepMs, totalDurationMs / MAX_TRACK_SAMPLES || requestedStepMs);
+  const stepMs = Math.max(requestedStepMs, totalDurationMs / maxSamples || requestedStepMs);
   const points = [];
 
   for (let timestamp = startTimestamp; timestamp <= endTimestamp; timestamp += stepMs) {

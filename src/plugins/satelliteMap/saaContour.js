@@ -20,6 +20,8 @@
  * at runtime from the About dialog for additional information.
  *****************************************************************************/
 
+import { AP8_SAA_CONTOUR } from './ap8SaaContour.js';
+
 // Derived from an IRENE V1.58.001 / AP9 runtime V1.5 geographic grid.
 // The 1000 cm^-2 s^-1 crossing is linearly interpolated between 1-degree
 // samples. Leaflet coordinates are stored as [latitude, longitude].
@@ -217,3 +219,8 @@ export const AP9_SAA_CONTOUR = {
 };
 
 export const SAA_CONTOURS = [AP9_SAA_CONTOUR];
+
+export const SAA_OVERLAYS = [
+  { key: 'saa', ...AP9_SAA_CONTOUR, polygons: [[AP9_SAA_CONTOUR.points]] },
+  { key: 'ap8', ...AP8_SAA_CONTOUR }
+];

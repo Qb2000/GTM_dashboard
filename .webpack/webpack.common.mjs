@@ -16,6 +16,8 @@ import MiniCssExtractPlugin from 'mini-css-extract-plugin';
 import { VueLoaderPlugin } from 'vue-loader';
 import webpack from 'webpack';
 import { merge } from 'webpack-merge';
+
+import { createGtmScheduleMiddleware } from '../server/gtmSchedule.mjs';
 let gitRevision = 'error-retrieving-revision';
 let gitBranch = 'error-retrieving-branch';
 
@@ -36,6 +38,13 @@ const projectRootDir = fileURLToPath(new URL('../', import.meta.url));
 const config = {
   context: projectRootDir,
   devServer: {
+    setupMiddlewares(middlewares) {
+      middlewares.unshift({
+        name: 'gtm-schedule',
+        middleware: createGtmScheduleMiddleware(projectRootDir)
+      });
+      return middlewares;
+    },
     client: {
       progress: true,
       overlay: {

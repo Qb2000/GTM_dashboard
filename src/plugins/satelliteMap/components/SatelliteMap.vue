@@ -21,41 +21,51 @@
 -->
 
 <template>
-  <div class="c-satellite-map abs">
-    <div ref="map" class="c-satellite-map__leaflet" :aria-label="mapAriaLabel"></div>
-    <div class="c-satellite-map__hud">
-      <div class="c-satellite-map__title">{{ satelliteName }}</div>
-      <div class="c-satellite-map__metric">
-        <span>Lat</span>
-        <strong>{{ latitudeText }}</strong>
+  <div class="c-satellite-map-viewport abs" :class="{ 'c-satellite-map-viewport--miller': miller }">
+    <div class="c-satellite-map">
+      <div ref="map" class="c-satellite-map__leaflet" :aria-label="mapAriaLabel"></div>
+      <div v-if="showHud" class="c-satellite-map__hud">
+        <div class="c-satellite-map__title">{{ satelliteName }}</div>
+        <div class="c-satellite-map__metric">
+          <span>Lat</span>
+          <strong>{{ latitudeText }}</strong>
+        </div>
+        <div class="c-satellite-map__metric">
+          <span>Lon</span>
+          <strong>{{ longitudeText }}</strong>
+        </div>
+        <div class="c-satellite-map__metric">
+          <span>Alt</span>
+          <strong>{{ altitudeText }}</strong>
+        </div>
+        <div class="c-satellite-map__metric">
+          <span>State</span>
+          <strong>{{ environmentText }}</strong>
+        </div>
+        <div v-if="satelliteScene.useSchedule && position" class="c-satellite-map__metric">
+          <span>MCC power</span>
+          <strong>{{ scheduledPowerText }}</strong>
+        </div>
+        <div class="c-satellite-map__metric">
+          <span>Sunlit</span>
+          <strong>{{ sunlitDurationText }}</strong>
+        </div>
+        <div class="c-satellite-map__metric">
+          <span>AP9 SAA</span>
+          <strong>{{ saaDurationText }}</strong>
+        </div>
+        <div class="c-satellite-map__metric">
+          <span>Power-on</span>
+          <strong>{{ powerOnDurationText }}</strong>
+        </div>
+        <div class="c-satellite-map__metric">
+          <span>Power-off</span>
+          <strong>{{ powerOffDurationText }}</strong>
+        </div>
       </div>
-      <div class="c-satellite-map__metric">
-        <span>Lon</span>
-        <strong>{{ longitudeText }}</strong>
+      <div v-if="displayError" class="c-satellite-map__error" role="alert">
+        {{ displayError }}
       </div>
-      <div class="c-satellite-map__metric">
-        <span>Alt</span>
-        <strong>{{ altitudeText }}</strong>
-      </div>
-      <div class="c-satellite-map__metric">
-        <span>State</span>
-        <strong>{{ environmentText }}</strong>
-      </div>
-      <div class="c-satellite-map__metric">
-        <span>Sunlit</span>
-        <strong>{{ sunlitDurationText }}</strong>
-      </div>
-      <div class="c-satellite-map__metric">
-        <span>SAA</span>
-        <strong>{{ saaDurationText }}</strong>
-      </div>
-      <div class="c-satellite-map__metric">
-        <span>Power-on</span>
-        <strong>{{ powerOnDurationText }}</strong>
-      </div>
-    </div>
-    <div v-if="displayError" class="c-satellite-map__error" role="alert">
-      {{ displayError }}
     </div>
   </div>
 </template>
@@ -63,44 +73,72 @@
 <script>
 // cspell:words Geographics Maxar
 import {
-  generateGroundTrack,
-  normalizeConfiguration,
-  parseTle,
-  propagateTle
-} from '../satelliteMath.js';
-import { enrichTrackPoint, getEclipsePolygons, SAA_CONTOURS } from '../spaceEnvironment.js';
+  createMillerCrs,
+  getMillerImagery,
+  getMillerOverviewZoom,
+  MILLER_WORLD_BOUNDS
+} from '../millerProjection.js';
+import { SAA_OVERLAYS } from '../saaContour.js';
+import { formatOrbitDuration, getEnvironmentLabel, POWER_COLORS } from '../satelliteOrbit.js';
+import { getNightPolygons } from '../spaceEnvironment.js';
 
 const ESRI_WORLD_IMAGERY_URL =
-  'https://server.arcgisonline.com/ArcGIS/rest/services/World_Imagery/MapServer/tile/{z}/{y}/{x}';
+  'https://server.arcgisonline.com/ArcGIS/rest/services/World_Imagery/MapServer/tile/{z}/{y}/{x}?blankTile=false';
 const ESRI_ATTRIBUTION =
   'Tiles &copy; Esri, Maxar, Earthstar Geographics, and the GIS User Community';
 const DEFAULT_CENTER = [0, 0];
+const WORLD_BOUNDS = [
+  [-85, -180],
+  [85, 180]
+];
 const DEFAULT_ZOOM = 2;
 const MAX_ZOOM = 18;
-const POWER_ON_COLOR = '#40c4ff';
-const POWER_OFF_COLOR = '#ff1744';
-const EARTH_RADIUS_KM = 6378.137;
-const POWER_STATE_BOUNDARY_ITERATIONS = 12;
+const WORLD_TILE_SIZE = 256;
+const REGIONAL_IMAGERY_ZOOM = 8;
+const BLUE_MARBLE_ATTRIBUTION = 'Blue Marble: NASA Earth Observatory / GIBS';
+
+function getMinimumZoom(container) {
+  const longestSide = Math.max(container.clientWidth, container.clientHeight, WORLD_TILE_SIZE);
+
+  return Math.ceil(Math.log2(longestSide / WORLD_TILE_SIZE));
+}
 
 export default {
-  inject: ['openmct', 'domainObject'],
+  inject: ['satelliteScene'],
+  props: {
+    showHud: {
+      type: Boolean,
+      default: true
+    },
+    showSaa: {
+      type: Boolean,
+      default: true
+    },
+    showAp8: {
+      type: Boolean,
+      default: true
+    },
+    miller: Boolean
+  },
   data() {
     return {
-      configuration: normalizeConfiguration(this.domainObject.configuration),
-      position: undefined,
-      satelliteName: 'Satellite',
-      pastTrack: [],
-      futureTrack: [],
-      orbitErrorMessage: '',
       mapErrorMessage: '',
-      hasCenteredMap: false,
-      renderTimestamp: Date.now(),
-      sunlitDurationMs: 0,
-      saaDurationMs: 0,
-      powerOnDurationMs: 0
+      hasCenteredMap: false
     };
   },
   computed: {
+    orbit() {
+      return this.satelliteScene.orbit;
+    },
+    position() {
+      return this.orbit?.position;
+    },
+    satelliteName() {
+      return this.orbit?.satelliteName ?? 'Satellite';
+    },
+    worldBounds() {
+      return this.miller ? MILLER_WORLD_BOUNDS : WORLD_BOUNDS;
+    },
     latitudeText() {
       return this.position ? `${this.position.latitude.toFixed(3)} deg` : '--';
     },
@@ -111,27 +149,25 @@ export default {
       return this.position ? `${Math.round(this.position.altitudeKm)} km` : '--';
     },
     sunlitDurationText() {
-      return this.formatDuration(this.sunlitDurationMs);
+      return formatOrbitDuration(this.orbit?.durations.sunlit ?? 0);
     },
     saaDurationText() {
-      return this.formatDuration(this.saaDurationMs);
+      return formatOrbitDuration(this.orbit?.durations.saa ?? 0);
     },
     powerOnDurationText() {
-      return this.formatDuration(this.powerOnDurationMs);
+      return formatOrbitDuration(this.orbit?.durations.powerOn ?? 0);
+    },
+    powerOffDurationText() {
+      return formatOrbitDuration(this.orbit?.durations.powerOff ?? 0);
     },
     environmentText() {
-      if (!this.position) {
-        return '--';
-      }
-
-      if (this.position.inSaa) {
-        return this.position.sunlit ? 'SAA, sunlit' : 'SAA, eclipse';
-      }
-
-      return this.position.sunlit ? 'Sunlit' : 'Eclipse';
+      return getEnvironmentLabel(this.position);
+    },
+    scheduledPowerText() {
+      return { true: 'ON', false: 'OFF', null: 'No schedule' }[this.position?.powerOn];
     },
     displayError() {
-      return this.mapErrorMessage || this.orbitErrorMessage;
+      return this.mapErrorMessage || this.satelliteScene.orbitError;
     },
     mapAriaLabel() {
       if (this.displayError) {
@@ -141,44 +177,27 @@ export default {
       return `Satellite imagery map for ${this.satelliteName}. Latitude ${this.latitudeText}. Longitude ${this.longitudeText}. Altitude ${this.altitudeText}. State ${this.environmentText}.`;
     }
   },
+  watch: {
+    showSaa: 'drawSaaContours',
+    showAp8: 'drawSaaContours',
+    satelliteScene(current, previous) {
+      if (current.configuration.showGrid !== previous.configuration.showGrid) {
+        this.drawGrid();
+      }
+
+      this.updateMapLayers();
+    }
+  },
   mounted() {
     this.initializeMap();
-    this.unobserveConfiguration = this.openmct.objects.observe(
-      this.domainObject,
-      'configuration',
-      this.updateConfiguration
-    );
-
     this.resizeObserver = new ResizeObserver(this.invalidateMapSize);
-    this.resizeObserver.observe(this.$el);
-    this.handleBoundsChanged = this.handleBoundsChanged.bind(this);
-    this.handleTimeChanged = this.handleTimeChanged.bind(this);
-    this.openmct.time.on('boundsChanged', this.handleBoundsChanged);
-    this.openmct.time.on('modeChanged', this.handleTimeChanged);
-    this.openmct.time.on('timeOfInterest', this.handleTimeChanged);
-    this.updateOrbit();
-    this.startRefreshTimer();
+    this.resizeObserver.observe(this.$refs.map);
+    this.updateMapLayers();
   },
   beforeUnmount() {
-    if (this.unobserveConfiguration) {
-      this.unobserveConfiguration();
-    }
-
-    if (this.refreshTimer) {
-      window.clearInterval(this.refreshTimer);
-    }
-
-    if (this.resizeObserver) {
-      this.resizeObserver.disconnect();
-    }
-
-    this.openmct.time.off('boundsChanged', this.handleBoundsChanged);
-    this.openmct.time.off('modeChanged', this.handleTimeChanged);
-    this.openmct.time.off('timeOfInterest', this.handleTimeChanged);
-
-    if (this.leafletMap) {
-      this.leafletMap.remove();
-    }
+    this.resizeObserver?.disconnect();
+    this.leafletMap?.remove();
+    this.leafletMap = undefined;
   },
   methods: {
     initializeMap() {
@@ -191,26 +210,27 @@ export default {
         return;
       }
 
+      const minZoom = this.getOverviewZoom();
       this.leafletMap = leaflet.map(this.$refs.map, {
         attributionControl: true,
         center: DEFAULT_CENTER,
-        maxBounds: [
-          [-85, -180],
-          [85, 180]
-        ],
+        crs: this.miller ? createMillerCrs(leaflet) : leaflet.CRS.EPSG3857,
+        maxBounds: this.worldBounds,
         maxBoundsViscosity: 1,
         maxZoom: MAX_ZOOM,
-        minZoom: 2,
-        zoom: DEFAULT_ZOOM
+        minZoom,
+        trackResize: false,
+        zoom: this.miller ? minZoom : Math.max(DEFAULT_ZOOM, minZoom),
+        zoomSnap: this.miller ? 0 : 1,
+        zoomDelta: this.miller ? 0.5 : 1
       });
 
-      leaflet
-        .tileLayer(ESRI_WORLD_IMAGERY_URL, {
-          attribution: ESRI_ATTRIBUTION,
-          maxZoom: MAX_ZOOM,
-          noWrap: true
-        })
-        .addTo(this.leafletMap);
+      this.mapErrorMessage = '';
+      if (this.miller) {
+        this.drawMillerImagery(leaflet);
+      } else {
+        this.drawMercatorImagery(leaflet);
+      }
 
       this.shadowLayer = leaflet.layerGroup().addTo(this.leafletMap);
       this.saaLayer = leaflet.layerGroup().addTo(this.leafletMap);
@@ -219,99 +239,70 @@ export default {
       this.positionLayer = leaflet.layerGroup().addTo(this.leafletMap);
       this.drawSaaContours();
       this.drawGrid();
-      this.mapErrorMessage = '';
     },
-    updateConfiguration(configuration) {
-      this.configuration = normalizeConfiguration(configuration);
-      this.drawGrid();
-      this.updateOrbit();
-      this.startRefreshTimer();
+    getOverviewZoom() {
+      const container = this.$refs.map;
+      return this.miller
+        ? getMillerOverviewZoom(container.clientWidth, container.clientHeight)
+        : getMinimumZoom(container);
     },
-    startRefreshTimer() {
-      if (this.refreshTimer) {
-        window.clearInterval(this.refreshTimer);
-      }
-
-      this.refreshTimer = window.setInterval(
-        this.updateOrbit,
-        this.configuration.refreshSeconds * 1000
-      );
-    },
-    handleBoundsChanged(bounds, isTick) {
-      if (!isTick) {
-        this.updateOrbit();
-      }
-    },
-    handleTimeChanged() {
-      this.updateOrbit();
-    },
-    updateOrbit() {
+    async drawMillerImagery(leaflet) {
+      const map = this.leafletMap;
       try {
-        const tleRecord = parseTle(this.configuration.tle);
-        const centerTimestamp = this.currentTimestamp();
-        const groundTrack = generateGroundTrack(
-          tleRecord,
-          centerTimestamp,
-          this.configuration.trackPastMinutes,
-          this.configuration.trackFutureMinutes,
-          this.configuration.sampleMinutes
-        );
-        const enrichedGroundTrack = this.refinePowerStateTransitions(
-          groundTrack.map(enrichTrackPoint),
-          tleRecord
-        );
-        const orbitDurationMinutes = (Math.PI * 2) / tleRecord.meanMotionRadPerSecond / 60;
-        const currentOrbitTrack = generateGroundTrack(
-          tleRecord,
-          centerTimestamp,
-          orbitDurationMinutes / 2,
-          orbitDurationMinutes / 2,
-          Math.min(this.configuration.sampleMinutes, 1)
-        ).map(enrichTrackPoint);
-
-        this.satelliteName = tleRecord.name;
-        this.renderTimestamp = centerTimestamp;
-        this.position = enrichTrackPoint(propagateTle(tleRecord, centerTimestamp));
-        this.pastTrack = enrichedGroundTrack.filter((point) => point.timestamp <= centerTimestamp);
-        this.futureTrack = enrichedGroundTrack.filter(
-          (point) => point.timestamp >= centerTimestamp
-        );
-        this.sunlitDurationMs = this.totalDurationFor(currentOrbitTrack, 'sunlit');
-        this.saaDurationMs = this.totalDurationFor(currentOrbitTrack, 'inSaa');
-        this.powerOnDurationMs = this.totalDurationFor(currentOrbitTrack, 'powerOn');
-        this.orbitErrorMessage = '';
-      } catch (error) {
-        this.position = undefined;
-        this.pastTrack = [];
-        this.futureTrack = [];
-        this.sunlitDurationMs = 0;
-        this.saaDurationMs = 0;
-        this.powerOnDurationMs = 0;
-        this.orbitErrorMessage = error.message;
-      }
-
-      this.updateMapLayers();
-    },
-    currentTimestamp() {
-      const timeOfInterest = this.openmct.time.timeOfInterest?.();
-
-      if (Number.isFinite(timeOfInterest)) {
-        return timeOfInterest;
-      }
-
-      const mode = this.openmct.time.getMode?.();
-
-      if (mode === 'fixed') {
-        const bounds = this.openmct.time.getBounds?.() ?? this.openmct.time.bounds?.();
-
-        if (Number.isFinite(bounds?.end)) {
-          return bounds.end;
+        const image = await getMillerImagery();
+        if (this.leafletMap === map) {
+          leaflet
+            .imageOverlay(image, this.worldBounds, {
+              alt: 'Blue Marble world imagery in Miller cylindrical projection',
+              attribution: BLUE_MARBLE_ATTRIBUTION
+            })
+            .addTo(map)
+            .bringToBack();
+        }
+      } catch {
+        if (this.leafletMap === map) {
+          this.mapErrorMessage = 'Earth imagery could not be loaded.';
         }
       }
+    },
+    drawMercatorImagery(leaflet) {
+      // The bundled Web Mercator mosaic is one 2048px world tile at zoom 3.
+      const blueMarbleUrl = new URL('../blue-marble-mercator.jpg', import.meta.url).href;
+      leaflet
+        .tileLayer(blueMarbleUrl, {
+          attribution: BLUE_MARBLE_ATTRIBUTION,
+          bounds: WORLD_BOUNDS,
+          tileSize: 2048,
+          minNativeZoom: 3,
+          maxNativeZoom: 3,
+          maxZoom: MAX_ZOOM,
+          noWrap: true,
+          zIndex: 0
+        })
+        .addTo(this.leafletMap);
 
-      const timestamp = this.openmct.time.now();
-
-      return Number.isFinite(timestamp) ? timestamp : Date.now();
+      const imageryOptions = {
+        attribution: ESRI_ATTRIBUTION,
+        bounds: WORLD_BOUNDS,
+        errorTileUrl: leaflet.Util.emptyImageUrl,
+        maxZoom: MAX_ZOOM,
+        noWrap: true
+      };
+      // Keep regional imagery visible beneath any missing high-resolution tiles.
+      leaflet
+        .tileLayer(ESRI_WORLD_IMAGERY_URL, {
+          ...imageryOptions,
+          maxNativeZoom: REGIONAL_IMAGERY_ZOOM,
+          zIndex: 1
+        })
+        .addTo(this.leafletMap);
+      leaflet
+        .tileLayer(ESRI_WORLD_IMAGERY_URL, {
+          ...imageryOptions,
+          minZoom: REGIONAL_IMAGERY_ZOOM + 1,
+          zIndex: 2
+        })
+        .addTo(this.leafletMap);
     },
     updateMapLayers() {
       if (!this.leafletMap || !window.L) {
@@ -322,20 +313,22 @@ export default {
       this.trackLayer.clearLayers();
       this.positionLayer.clearLayers();
 
-      this.drawEclipseShadow();
-      this.drawTrack(this.pastTrack);
-      this.drawTrack(this.futureTrack);
+      this.drawGroundShadow();
+      if (this.orbit) {
+        this.drawTrack(this.orbit.pastTrack);
+        this.drawTrack(this.orbit.futureTrack);
+      }
       this.drawSatellite();
 
-      if (this.position && !this.hasCenteredMap) {
-        this.leafletMap.setView([this.position.latitude, this.position.longitude], DEFAULT_ZOOM);
+      if (this.position && !this.hasCenteredMap && !this.miller) {
+        this.leafletMap.panTo([this.position.latitude, this.position.longitude], {
+          animate: false
+        });
         this.hasCenteredMap = true;
       }
     },
-    drawEclipseShadow() {
-      const eclipseAltitudeKm = this.position?.altitudeKm ?? 0;
-
-      getEclipsePolygons(this.renderTimestamp, eclipseAltitudeKm).forEach((polygon) => {
+    drawGroundShadow() {
+      getNightPolygons(this.satelliteScene.timestamp).forEach((polygon) => {
         window.L.polygon(polygon, {
           color: '#000000',
           fillColor: '#000000',
@@ -353,10 +346,11 @@ export default {
 
       this.saaLayer.clearLayers();
 
-      SAA_CONTOURS.forEach((contour) => {
-        window.L.polygon(contour.points, {
+      const visible = { saa: this.showSaa, ap8: this.showAp8 };
+      SAA_OVERLAYS.filter(({ key }) => visible[key]).forEach((contour) => {
+        window.L.polygon(contour.polygons, {
           color: contour.color,
-          dashArray: '6 4',
+          dashArray: contour.key === 'saa' ? '6 4' : undefined,
           fillColor: contour.color,
           fillOpacity: contour.fillOpacity,
           interactive: false,
@@ -365,21 +359,17 @@ export default {
         }).addTo(this.saaLayer);
       });
     },
-    drawTrack(points) {
-      this.splitAtDateline(points).forEach((segment) => {
-        if (segment.length < 2) {
-          return;
-        }
-
-        this.splitAtEnvironmentChanges(segment).forEach((trackSegment) => {
-          if (trackSegment.points.length < 2) {
+    drawTrack(track) {
+      track.forEach(({ points, powerOn }) => {
+        this.splitAtDateline(points).forEach((segment) => {
+          if (segment.length < 2) {
             return;
           }
 
           window.L.polyline(
-            trackSegment.points.map((point) => [point.latitude, point.longitude]),
+            segment.map((point) => [point.latitude, point.longitude]),
             {
-              color: trackSegment.powerOn ? POWER_ON_COLOR : POWER_OFF_COLOR,
+              color: POWER_COLORS[powerOn],
               interactive: false,
               opacity: 0.95,
               weight: 3
@@ -395,19 +385,9 @@ export default {
 
       const latitudeLongitude = [this.position.latitude, this.position.longitude];
 
-      window.L.circle(latitudeLongitude, {
-        color: this.position.powerOn ? POWER_ON_COLOR : POWER_OFF_COLOR,
-        fillColor: this.position.powerOn ? POWER_ON_COLOR : POWER_OFF_COLOR,
-        fillOpacity: 0.08,
-        interactive: false,
-        opacity: 0.28,
-        radius: this.footprintRadiusMeters(this.position.altitudeKm),
-        weight: 1
-      }).addTo(this.positionLayer);
-
       window.L.circleMarker(latitudeLongitude, {
         color: '#ffffff',
-        fillColor: this.position.powerOn ? POWER_ON_COLOR : POWER_OFF_COLOR,
+        fillColor: POWER_COLORS[this.position.powerOn],
         fillOpacity: 1,
         radius: 7,
         weight: 3
@@ -427,7 +407,7 @@ export default {
 
       this.gridLayer.clearLayers();
 
-      if (!this.configuration.showGrid) {
+      if (!this.satelliteScene.configuration.showGrid) {
         return;
       }
 
@@ -459,11 +439,6 @@ export default {
         weight: 1
       };
     },
-    footprintRadiusMeters(altitudeKm) {
-      const centralAngle = Math.acos(EARTH_RADIUS_KM / (EARTH_RADIUS_KM + altitudeKm));
-
-      return EARTH_RADIUS_KM * centralAngle * 1000;
-    },
     splitAtDateline(points) {
       const segments = [];
       let currentSegment = [];
@@ -485,145 +460,44 @@ export default {
 
       return segments;
     },
-    totalDurationFor(points, property) {
-      let duration = 0;
-
-      for (let index = 1; index < points.length; index++) {
-        const previousPoint = points[index - 1];
-        const point = points[index];
-        const activeFraction = (Number(previousPoint[property]) + Number(point[property])) / 2;
-
-        duration += (point.timestamp - previousPoint.timestamp) * activeFraction;
-      }
-
-      return duration;
-    },
-    totalDurationWhere(points, predicate) {
-      let duration = 0;
-
-      for (let index = 1; index < points.length; index++) {
-        const previousPoint = points[index - 1];
-        const point = points[index];
-        const activeFraction = (Number(predicate(previousPoint)) + Number(predicate(point))) / 2;
-
-        duration += (point.timestamp - previousPoint.timestamp) * activeFraction;
-      }
-
-      return duration;
-    },
-    refinePowerStateTransitions(points, tleRecord) {
-      if (points.length < 2) {
-        return points;
-      }
-
-      const refinedPoints = [points[0]];
-
-      for (let index = 1; index < points.length; index++) {
-        const previousPoint = points[index - 1];
-        const point = points[index];
-
-        if (previousPoint.powerOn !== point.powerOn) {
-          const boundaryPoint = this.findPowerStateBoundary(tleRecord, previousPoint, point);
-
-          refinedPoints.push(
-            this.withPowerState(boundaryPoint, previousPoint.powerOn),
-            this.withPowerState(boundaryPoint, point.powerOn)
-          );
-        }
-
-        refinedPoints.push(point);
-      }
-
-      return refinedPoints;
-    },
-    findPowerStateBoundary(tleRecord, startPoint, endPoint) {
-      const startPowerOn = startPoint.powerOn;
-      let lowerTimestamp = startPoint.timestamp;
-      let upperTimestamp = endPoint.timestamp;
-
-      for (let iteration = 0; iteration < POWER_STATE_BOUNDARY_ITERATIONS; iteration++) {
-        const midpointTimestamp = (lowerTimestamp + upperTimestamp) / 2;
-        const midpoint = enrichTrackPoint(propagateTle(tleRecord, midpointTimestamp));
-
-        if (midpoint.powerOn === startPowerOn) {
-          lowerTimestamp = midpointTimestamp;
-        } else {
-          upperTimestamp = midpointTimestamp;
-        }
-      }
-
-      return enrichTrackPoint(propagateTle(tleRecord, (lowerTimestamp + upperTimestamp) / 2));
-    },
-    withPowerState(point, powerOn) {
-      return {
-        ...point,
-        powerOn,
-        powerOff: !powerOn
-      };
-    },
-    formatDuration(durationMs) {
-      const totalMinutes = Math.round(durationMs / 60000);
-      const hours = Math.floor(totalMinutes / 60);
-      const minutes = totalMinutes % 60;
-
-      if (hours > 0) {
-        return `${hours}h ${minutes}m`;
-      }
-
-      return `${minutes}m`;
-    },
-    splitAtEnvironmentChanges(segment) {
-      const trackSegments = [];
-      let currentPowerOn = segment[0].powerOn;
-      let currentSegment = [segment[0]];
-
-      for (let index = 1; index < segment.length; index++) {
-        const point = segment[index];
-
-        if (point.powerOn !== currentPowerOn) {
-          if (currentSegment.length > 1) {
-            trackSegments.push({
-              points: currentSegment,
-              powerOn: currentPowerOn
-            });
-          }
-
-          currentPowerOn = point.powerOn;
-          currentSegment = [point];
-        } else {
-          currentSegment.push(point);
-        }
-      }
-
-      if (currentSegment.length > 1) {
-        trackSegments.push({
-          points: currentSegment,
-          powerOn: currentPowerOn
-        });
-      }
-
-      return trackSegments;
-    },
     invalidateMapSize() {
-      if (!this.leafletMap) {
+      const map = this.leafletMap;
+      const container = this.$refs.map;
+      if (!map || !container.clientWidth || !container.clientHeight) {
         return;
       }
 
-      window.requestAnimationFrame(() => {
-        this.leafletMap.invalidateSize();
-      });
+      const wasFullyZoomedOut = map.getZoom() === map.getMinZoom();
+      const minZoom = this.getOverviewZoom();
+      map.invalidateSize();
+      if (map.getZoom() < minZoom) {
+        map.setZoom(minZoom, { animate: false });
+      }
+
+      map.setMinZoom(minZoom);
+      if (wasFullyZoomedOut && map.getZoom() > minZoom) {
+        map.setZoom(minZoom, { animate: false });
+      }
+
+      map.panInsideBounds(map.options.maxBounds, { animate: false });
     }
   }
 };
 </script>
 
 <style scoped>
-.c-satellite-map {
+.c-satellite-map-viewport {
   background: #070b0f;
+  container-type: size;
+}
+
+.c-satellite-map {
   color: #f5f7fa;
   contain: layout paint;
+  inset: 0;
   isolation: isolate;
   overflow: hidden;
+  position: absolute;
   z-index: 0;
 }
 
@@ -633,6 +507,10 @@ export default {
   z-index: 0;
 }
 
+.c-satellite-map-viewport--miller .c-satellite-map__leaflet {
+  background: #07111c;
+}
+
 .c-satellite-map__hud {
   background: rgba(7, 10, 13, 0.84);
   border: 1px solid rgba(255, 255, 255, 0.24);
@@ -640,13 +518,25 @@ export default {
   box-shadow: 0 8px 24px rgba(0, 0, 0, 0.35);
   display: grid;
   gap: 6px;
-  min-width: 190px;
+  max-height: calc(100% - 32px);
+  max-width: calc(100% - 56px);
+  min-width: min(190px, calc(100% - 56px));
+  overflow: auto;
+  overflow-wrap: anywhere;
   padding: 10px 12px;
   pointer-events: none;
   position: absolute;
   right: 12px;
   top: 12px;
   z-index: 2;
+}
+
+@container (width < 384px) or (height < 216px) {
+  .c-satellite-map__hud {
+    gap: 3px;
+    padding: 6px 8px;
+    pointer-events: auto;
+  }
 }
 
 .c-satellite-map__title {

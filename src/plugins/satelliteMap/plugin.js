@@ -20,6 +20,8 @@
  * at runtime from the About dialog for additional information.
  *****************************************************************************/
 
+import SatelliteGlobe from './components/SatelliteGlobe.vue';
+import SatelliteSplitView from './components/SatelliteSplitView.vue';
 import SatelliteMapViewProvider from './SatelliteMapViewProvider.js';
 import { DEFAULT_SATELLITE_MAP_CONFIGURATION, normalizeConfiguration } from './satelliteMath.js';
 
@@ -28,11 +30,25 @@ const SATELLITE_MAP_TYPE = 'satelliteMap';
 export default function SatelliteMapPlugin() {
   return function install(openmct) {
     openmct.objectViews.addProvider(new SatelliteMapViewProvider(openmct));
+    openmct.objectViews.addProvider(
+      new SatelliteMapViewProvider(openmct, {
+        key: 'satellite-globe',
+        name: '3D Earth',
+        component: SatelliteGlobe
+      })
+    );
+    openmct.objectViews.addProvider(
+      new SatelliteMapViewProvider(openmct, {
+        key: 'satellite-split',
+        name: '2D + 3D',
+        component: SatelliteSplitView
+      })
+    );
 
     openmct.types.addType(SATELLITE_MAP_TYPE, {
       name: 'Satellite Map',
       description:
-        'Display a satellite position and ground track on a Leaflet satellite imagery map from a two-line element set.',
+        'Display a satellite orbit from a two-line element set on a 2D map or an interactive 3D Earth.',
       creatable: true,
       cssClass: 'icon-map',
       initialize(domainObject) {
@@ -41,6 +57,17 @@ export default function SatelliteMapPlugin() {
         };
       },
       form: [
+        {
+          key: 'powerSource',
+          name: 'Track power source',
+          control: 'select',
+          options: [
+            { name: 'Automatic (MCC schedule when loaded)', value: 'auto' },
+            { name: 'MCC schedule', value: 'mcc' },
+            { name: 'Environment model', value: 'model' }
+          ],
+          property: ['configuration', 'powerSource']
+        },
         {
           key: 'tle',
           name: 'Two-Line Element Set',

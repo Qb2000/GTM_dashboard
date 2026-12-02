@@ -43,6 +43,22 @@ npm start
 
 Open MCT is built using [`npm`](http://npmjs.com/) and [`webpack`](https://webpack.js.org/).
 
+### GTM MCC power schedules
+
+Run `npm start` or `npm run start:prod` to serve the schedule API alongside Open MCT. Set
+`inputDirectory` in [gtm-schedule.config.json](gtm-schedule.config.json) to the folder that
+receives the FS8B timeline JSON and all referenced procedures. The path may be absolute or
+relative to the Open MCT project. `GTM_SCHEDULE_DIR` overrides the setting when the server starts.
+Open satellite views check the folder every five seconds.
+
+On the GTM Satellite Map object, **Track power source** defaults to automatic selection.
+Select **MCC schedule** to use the files explicitly. In **2D + 3D**, set the Time Conductor to UTC
+and use a fixed start and end time to display the entire selected span. The dashboard lists
+scheduled command times within that span. The timeline supplies each procedure's UTC start,
+and the procedure supplies the power command offsets. Periods inside a valid request window
+start in the scheduled-off state until an ON command. Periods outside loaded coverage are gray.
+The satellite object's TLE supplies the orbit geometry.
+
 ## Documentation
 
 Documentation is available on the [Open MCT website](https://nasa.github.io/openmct/documentation/).

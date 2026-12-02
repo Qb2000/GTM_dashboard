@@ -33,6 +33,7 @@ export default merge(common, {
   devtool: 'eval-source-map',
   devServer: {
     setupMiddlewares: (middlewares, devServer) => {
+      common.devServer.setupMiddlewares(middlewares);
       const service = createTMTCService(fileURLToPath(new URL('../', import.meta.url)));
       devServer.server.on('close', () => service.then((tmtc) => tmtc.close()));
       middlewares.unshift({
